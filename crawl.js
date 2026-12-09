@@ -221,24 +221,30 @@ function computeParentId(commentId, parentBy) {
 }
 
 async function listPostsFromArchive(baseUrl, maxPosts) {
-  const endpoint = `${baseUrl}/api/v1/archive`;
-  const limit = 12;
-  let offset = 0;
+  const url = new URL(`${baseUrl}/api/v1/archive`);
+  url.searchParams.set("limit", "12");
   const posts = [];
+  const seenCursors = new Set();
 
   while (posts.length < maxPosts) {
-    const url = `${endpoint}?limit=${limit}&offset=${offset}`;
-    const chunk = await fetchJson(url);
-    if (!Array.isArray(chunk) || chunk.length === 0) break;
+    const page = await fetchJson(url.href);
+    if (!Array.isArray(page?.posts)) throw new Error("Unexpected Substack archive response");
+    if (page.posts.length === 0) break;
 
-    for (const item of chunk) {
+    for (const item of page.posts) {
       const u = item?.canonical_url ? String(item.canonical_url) : null;
       if (!u) continue;
       posts.push({ url: u, title: item?.title ? String(item.title) : null });
       if (posts.length >= maxPosts) break;
     }
 
-    offset += chunk.length;
+    const cursor = page.nextCursor;
+    if (posts.length >= maxPosts || !cursor) break;
+    if (typeof cursor !== "string" || seenCursors.has(cursor)) {
+      throw new Error("Invalid Substack archive pagination cursor");
+    }
+    seenCursors.add(cursor);
+    url.searchParams.set("cursor", cursor);
     await politePause(SLEEP_MS);
   }
   return posts;
